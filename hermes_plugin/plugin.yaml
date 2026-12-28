@@ -1,0 +1,14 @@
+name: chatbridge
+version: 2.0.0
+description: Messages between Hermes chats (one agent talks to another), with one-click user authorization, automatic replies and a durable queue.
+author: Grekto-dev
+license: GPL-3.0-or-later
+provides_tools:
+  - chat_list
+  - chat_send
+  - chat_create
+  - chat_status
+provides_hooks:
+  - pre_llm_call
+  - post_llm_call
+  - on_session_end

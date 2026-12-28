@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""chatbridge launcher: runs the CLI inside Hermes's own Python runtime.
+
+That runtime already ships the needed dependencies and can import ``hermes_cli.gateway_client``
+(through ``hermes_bootstrap``). The interpreter is found with ``hermes --print-runtime-command``,
+the same contract ``hermes`` itself uses, so this survives ``hermes update``.
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def runtime():
+    try:
+        out = subprocess.run(["hermes", "--print-runtime-command"], capture_output=True, text=True, timeout=30).stdout
+        argv = json.loads(out)
+        agent = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", " ".join(argv)).group(1)
+        return argv[0], agent
+    except Exception:
+        cands = sorted(glob.glob(os.path.expanduser("~/.hermes/tools/python-*/bin/python3")))
+        if not cands:
+            sys.exit("chatbridge: could not find the Hermes Python runtime")
+        return cands[-1], os.path.expanduser("~/.hermes/hermes-agent")
+
+
+def main():
+    python, agent = runtime()
+    boot = (f"import sys; sys.path.insert(0, {agent!r}); sys.path.insert(0, {PROJECT!r}); "
+            "import hermes_bootstrap; from chatbridge.cli import main; main()")
+    os.environ.setdefault("HERMES_HOME", os.path.expanduser("~/.hermes"))
+    os.execv(python, [python, "-I", "-c", boot, *sys.argv[1:]])
+
+
+main()
