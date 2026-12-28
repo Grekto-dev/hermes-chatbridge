@@ -132,8 +132,11 @@ def checks() -> list[tuple[str, str, str]]:
     add(WARN if silent else OK, "delivered with no turn started",
         "; ".join(f"{m['id']} → “{m.get('to_title')}”" for m in silent[:4]) + " (the destination may be busy in a long turn)"
         if silent else "none")
-    mode = os.stat(core.state_dir()).st_mode & 0o777 if core.state_dir().exists() else None
-    add(OK if mode in (0o700, None) else WARN, "state folder permissions", "" if mode in (0o700, None) else f"{oct(mode)} (expected 0o700)")
+    if os.name == "nt":
+        add(OK, "state folder permissions", "Windows NTFS (POSIX mode not applicable)")
+    else:
+        mode = os.stat(core.state_dir()).st_mode & 0o777 if core.state_dir().exists() else None
+        add(OK if mode in (0o700, None) else WARN, "state folder permissions", "" if mode in (0o700, None) else f"{oct(mode)} (expected 0o700)")
     return out
 
 

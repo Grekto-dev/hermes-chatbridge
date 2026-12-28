@@ -151,8 +151,12 @@ class StateDbTests(unittest.TestCase):
         inventory.read_state_db(self.db)
         inventory.lookup_session("local-ok", self.db)
         self.assertEqual(before, hashlib.sha256(self.db.read_bytes()).hexdigest())
-        with self.assertRaises(sqlite3.OperationalError):
-            inventory._connect_ro(self.db).execute("INSERT INTO sessions (id) VALUES ('x')")
+        conn = inventory._connect_ro(self.db)
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                conn.execute("INSERT INTO sessions (id) VALUES ('x')")
+        finally:
+            conn.close()
 
     def test_missing_and_corrupt_db_raise_inventory_error(self):
         with self.assertRaises(inventory.InventoryError):

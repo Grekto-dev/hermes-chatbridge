@@ -5,35 +5,56 @@ That runtime already ships the needed dependencies and can import ``hermes_cli.g
 (through ``hermes_bootstrap``). The interpreter is found with ``hermes --print-runtime-command``,
 the same contract ``hermes`` itself uses, so this survives ``hermes update``.
 """
+import ast
 import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
+def _default_hermes_home():
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            cand = os.path.join(local, "hermes")
+            if os.path.isdir(cand):
+                return cand
+    return os.path.expanduser("~/.hermes")
+
+
 def runtime():
+    hermes_home = os.environ.get("HERMES_HOME") or _default_hermes_home()
     try:
-        out = subprocess.run(["hermes", "--print-runtime-command"], capture_output=True, text=True, timeout=30).stdout
+        hermes_bin = shutil.which("hermes") or "hermes"
+        out = subprocess.run([hermes_bin, "--print-runtime-command"], capture_output=True, text=True, timeout=30).stdout
         argv = json.loads(out)
-        agent = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", " ".join(argv)).group(1)
+        m = re.search(r"sys\.path\.insert\(0, ('(?:\\.|[^'\\])*')\)", " ".join(argv))
+        agent = ast.literal_eval(m.group(1))
         return argv[0], agent
     except Exception:
-        cands = sorted(glob.glob(os.path.expanduser("~/.hermes/tools/python-*/bin/python3")))
+        if os.name == "nt":
+            cands = sorted(glob.glob(os.path.join(hermes_home, "tools", "python-*", "python.exe")))
+        else:
+            cands = sorted(glob.glob(os.path.join(hermes_home, "tools", "python-*", "bin", "python3")))
         if not cands:
             sys.exit("chatbridge: could not find the Hermes Python runtime")
-        return cands[-1], os.path.expanduser("~/.hermes/hermes-agent")
+        return cands[-1], os.path.join(hermes_home, "hermes-agent")
 
 
 def main():
     python, agent = runtime()
     boot = (f"import sys; sys.path.insert(0, {agent!r}); sys.path.insert(0, {PROJECT!r}); "
             "import hermes_bootstrap; from chatbridge.cli import main; main()")
-    os.environ.setdefault("HERMES_HOME", os.path.expanduser("~/.hermes"))
-    os.execv(python, [python, "-I", "-c", boot, *sys.argv[1:]])
+    os.environ.setdefault("HERMES_HOME", _default_hermes_home())
+    cmd = [python, "-I", "-c", boot, *sys.argv[1:]]
+    if os.name == "nt":
+        sys.exit(subprocess.call(cmd))
+    os.execv(python, cmd)
 
 
 main()

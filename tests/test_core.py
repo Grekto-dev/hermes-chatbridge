@@ -1,5 +1,6 @@
 """Core: destination resolution, policy, limits and envelope."""
 import json
+import os
 import unittest
 
 from chatbridge import core
@@ -102,6 +103,7 @@ class PolicyTests(Base):
         self.assertEqual(core.load_policy()["aliases"], {"lead": LEAD})
         self.assertEqual(core.alias_of(core.load_policy(), LEAD), "lead")
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits are not enforced on Windows NTFS")
     def test_state_files_are_private(self):
         with core.edit_policy() as policy:
             core.add_link(policy, LEAD, OPS)

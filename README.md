@@ -10,7 +10,7 @@ message becomes a new turn in the destination chat, and that turn's final answer
 
 ## Requirements
 
-- Linux (the plugin uses `fcntl` locks and `/proc`)
+- Linux (uses `fcntl` and `/proc`) or Windows (uses `msvcrt.locking`, Win32 `kernel32` process checks, and `Win32_Process` discovery)
 - Hermes Agent with a running gateway. Last tested end to end with Hermes v1.1.2 (2026.9.24), commit `d8778557d325`.
 
 ## Installation
@@ -25,7 +25,19 @@ ln -s "$PWD/bin/chatbridge" ~/.local/bin/chatbridge        # the admin CLI
 hermes plugins enable chatbridge
 ```
 
-Then add this to `~/.hermes/config.yaml`, so a `hermes serve` backend can queue a message into a chat it hosts:
+On Windows (PowerShell/cmd, where symlinks require Admin/Developer Mode), use a directory junction and a shim in `%USERPROFILE%\.local\bin`:
+
+```cmd
+git clone https://github.com/Grekto-dev/hermes-chatbridge.git
+cd hermes-chatbridge
+
+mklink /J "%LOCALAPPDATA%\hermes\plugins\chatbridge" "%CD%\hermes_plugin"
+hermes plugins enable chatbridge
+```
+
+Create `%USERPROFILE%\.local\bin\chatbridge.cmd` (ensure it is in `PATH`) calling Hermes's Python runtime with `%CD%\bin\chatbridge %*`.
+
+Then add this to `~/.hermes/config.yaml` (`%LOCALAPPDATA%\hermes\config.yaml` on Windows), so a `hermes serve` backend can queue a message into a chat it hosts:
 
 ```yaml
 plugins:

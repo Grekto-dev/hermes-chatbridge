@@ -21,7 +21,8 @@ class OutboxTests(Base):
         m = new()
         self.assertEqual([x["id"] for x in outbox.queued("pending")], [m["id"]])
         path = outbox.root() / "queue" / f"{m['id']}.json"
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertTrue(m["want_reply"])
         self.assertFalse(new(kind="reply")["want_reply"], "only a message asks for a reply; replies and notices are final")
 

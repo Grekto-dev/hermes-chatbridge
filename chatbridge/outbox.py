@@ -45,13 +45,8 @@ def _read(path: Path) -> dict | None:
 
 
 def _pid_alive(pid) -> bool:
-    try:
-        os.kill(int(pid), 0)
-    except (ProcessLookupError, TypeError, ValueError):
-        return False
-    except PermissionError:
-        return True
-    return int(pid) > 0
+    from . import hosts
+    return hosts.pid_alive(pid)
 
 
 def new(*, kind: str, src: str, src_title: str, dst: str, dst_title: str, text: str, hop: int = 1,
@@ -143,13 +138,13 @@ def claim(msg_id: str, pid: int | None = None) -> dict | None:
     src, dst = _dir("queue") / f"{msg_id}.json", _dir("claimed") / f"{msg_id}.{pid}.json"
     with core.locked("outbox"):
         try:
-            os.rename(src, dst)
+            os.replace(src, dst)
         except OSError:
             return None
         msg = _read(dst)
         if msg is None or msg.get("state") != "pending":  # unreadable or not yet authorized: give it back
             with contextlib.suppress(OSError):
-                os.rename(dst, src)
+                os.replace(dst, src)
             return None
         return msg
 

@@ -39,13 +39,44 @@ def hosts_dir() -> Path:
     return core.ensure_dir(core.state_dir() / "hosts")
 
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_STILL_ACTIVE = 259
+_ERROR_ACCESS_DENIED = 5
+
+
+def _win_open_process(pid: int):
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = ctypes.c_int
+    handle = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    return k32, handle, ctypes.get_last_error()
+
+
 def pid_alive(pid) -> bool:
     try:
         pid = int(pid)
-        if pid <= 0:
-            return False
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k32, handle, err = _win_open_process(pid)
+        if not handle:
+            return err == _ERROR_ACCESS_DENIED
+        try:
+            k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+            k32.GetExitCodeProcess.restype = ctypes.c_int
+            code = ctypes.c_uint32()
+            return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == _STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
+    try:
         os.kill(pid, 0)
-    except (ProcessLookupError, TypeError, ValueError):
+    except ProcessLookupError:
         return False
     except PermissionError:
         return True
@@ -53,11 +84,35 @@ def pid_alive(pid) -> bool:
 
 
 def proc_start(pid) -> float | None:
-    """Process start time (ticks since boot), so a recycled pid is not mistaken for the original."""
+    """Process start time (OS ticks), so a recycled pid is not mistaken for the original."""
     try:
-        with open(f"/proc/{int(pid)}/stat", "rb") as fh:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        import ctypes
+
+        class _FILETIME(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+        k32, handle, _ = _win_open_process(pid)
+        if not handle:
+            return None
+        try:
+            k32.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(_FILETIME)] * 4
+            k32.GetProcessTimes.restype = ctypes.c_int
+            c, e, k, u = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
+            if not k32.GetProcessTimes(handle, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+                return None
+            return float((c.dwHighDateTime << 32) | c.dwLowDateTime)
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
             return float(fh.read().rsplit(b")", 1)[1].split()[19])
-    except (OSError, ValueError, IndexError, TypeError):
+    except (OSError, ValueError, IndexError):
         return None
 
 
@@ -167,8 +222,46 @@ def running_in_legacy_backend(keys: list[str], turns: dict | None = None) -> dic
     return next((turns[k] for k in keys if k in turns), None)
 
 
+def _legacy_backends_windows() -> list[dict]:
+    import re
+    import subprocess
+    ps = (
+        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'hermes' } "
+        "| Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        raw = proc.stdout.strip()
+        if proc.returncode != 0 or not raw:
+            return []
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = [data]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    out = []
+    pat = re.compile(r"(?:\bhermes(?:_cli\.main|\.exe|\.cmd)?\b)\s+(serve|dashboard)(?:\s|$)(.*)", re.IGNORECASE)
+    for row in data:
+        cmd = str(row.get("CommandLine") or "")
+        m = pat.search(cmd)
+        if not m:
+            continue
+        tail = m.group(1) + (" " + m.group(2) if m.group(2) else "")
+        if any(flag in tail for flag in ("--stop", "--status")):
+            continue
+        with contextlib.suppress(TypeError, ValueError):
+            out.append({"pid": int(row["ProcessId"]), "cmd": tail.strip()[:80]})
+    return out
+
+
 def legacy_backends() -> list[dict]:
-    """The current user's ``hermes serve`` / ``hermes dashboard`` processes (by the command line in /proc)."""
+    """The current user's ``hermes serve`` / ``hermes dashboard`` processes."""
+    if os.name == "nt":
+        return _legacy_backends_windows()
     out = []
     for entry in os.scandir("/proc"):
         if not entry.name.isdecimal():

@@ -91,7 +91,7 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self._cleanup_tmp)
         self.dir = Path(self.tmp.name)
         self._env = {k: os.environ.get(k) for k in ("CHATBRIDGE_HOME", "CHATBRIDGE_LEASES", "CHATBRIDGE_TURN_MARKERS",
                                                      "CHATBRIDGE_STATE_DB", "HERMES_SESSION_ID", "HERMES_HOME")}
@@ -106,6 +106,17 @@ class Base(unittest.TestCase):
         self.gw = FakeGW()
         self.procs = []
         self.addCleanup(self._reap)
+
+    def _cleanup_tmp(self):
+        import time
+        for attempt in range(6):
+            try:
+                self.tmp.cleanup()
+                return
+            except OSError:
+                if os.name != "nt" or attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
     def _reap(self):
         for proc in self.procs:

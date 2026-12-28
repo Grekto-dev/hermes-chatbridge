@@ -312,7 +312,8 @@ class ReplyTests(Base):
         path = core.state_dir() / "replies" / f"{self.msg['id']}.md"
         self.assertIn(str(path), text)
         self.assertEqual(path.read_text("utf-8"), long.strip())
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_hop_grows_only_inside_a_turn_triggered_by_the_bridge(self):
         self.allow((OPS, LEGACY))
